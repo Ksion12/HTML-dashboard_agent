@@ -43,7 +43,14 @@ def load_and_merge_data(file_path: str) -> pd.DataFrame:
             else:
                 # Если ключ не найден, просто конкатенируем (на случай если структура одинаковая)
                 base_df = pd.concat([base_df, next_df], ignore_index=True)
-                
+                # АВТО-ИСПРАВЛЕНИЕ: Ищем колонки с датами и принудительно конвертируем их
+        for col in base_df.columns:
+            if 'date' in col.lower() or 'дата' in col.lower() or 'month' in col.lower():
+                try:
+                    # errors='coerce' превратит то, что не похоже на дату, в NaN (пустоту)
+                    base_df[col] = pd.to_datetime(base_df[col], errors='coerce', dayfirst=True) 
+                except:
+                    pass
         return base_df
     else:
         raise ValueError("Поддерживаются только форматы .csv, .xls, .xlsx")
