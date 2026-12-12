@@ -125,7 +125,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
 
     result["raw_data"] = raw.to_dict(orient='records')
     result["filters"] = [
-        {"col": c, "values": sorted(map(str, df[c].dropna().unique().tolist()))}
+        {"col": c, "options": sorted(map(str, df[c].dropna().unique().tolist()))}
         for c in filter_cols
     ]
     result["meta"] = {
