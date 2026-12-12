@@ -1,0 +1,49 @@
+import pandas as pd
+import os
+
+def load_and_merge_data(file_path: str) -> pd.DataFrame:
+    """
+    Загружает данные из CSV или Excel. 
+    Если Excel содержит несколько листов, пытается их объединить по общему ключу.
+    """
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Файл {file_path} не найден.")
+
+    if file_path.endswith('.csv'):
+        # Пробуем разные кодировки (частая проблема с русскими CSV)
+        try:
+            return pd.read_csv(file_path, encoding='utf-8')
+        except UnicodeDecodeError:
+            return pd.read_csv(file_path, encoding='windows-1251')
+            
+    elif file_path.endswith(('.xls', '.xlsx')):
+        # Читаем все листы
+        xls = pd.ExcelFile(file_path)
+        sheets = pd.read_excel(xls, sheet_name=None)
+        
+        if len(sheets) == 1:
+            return list(sheets.values())[0]
+        
+        # Если листов больше 1 - ищем общую колонку для JOIN
+        dfs = list(sheets.values())
+        base_df = dfs[0]
+        
+        for next_df in dfs[1:]:
+            # Ищем пересечение колонок
+            common_cols = list(set(base_df.columns) & set(next_df.columns))
+            # Исключаем колонки с датами и числами, ищем строковый ID
+            join_key = None
+            for col in common_cols:
+                if base_df[col].dtype == 'object':
+                    join_key = col
+                    break
+            
+            if join_key:
+                base_df = pd.merge(base_df, next_df, on=join_key, how='left')
+            else:
+                # Если ключ не найден, просто конкатенируем (на случай если структура одинаковая)
+                base_df = pd.concat([base_df, next_df], ignore_index=True)
+                
+        return base_df
+    else:
+        raise ValueError("Поддерживаются только форматы .csv, .xls, .xlsx")
