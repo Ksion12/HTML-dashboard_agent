@@ -44,30 +44,6 @@ def load_and_merge_data(file_path: str) -> pd.DataFrame:
                 # Если ключ не найден, просто конкатенируем (на случай если структура одинаковая)
                 base_df = pd.concat([base_df, next_df], ignore_index=True)
 
-    for col in df.columns:
-        if 'date' in str(col).lower() or 'дата' in str(col).lower() or 'month' in str(col).lower():
-            try:
-                df[col] = pd.to_datetime(df[col], errors='coerce', dayfirst=True)
-            except:
-                pass
-
-    for col in df.select_dtypes(include=['object']).columns:
-        df[col] = df[col].astype(str).str.strip()
-
-    for col in df.columns:
-        if df[col].dtype == 'object':
-            # Убираем пробелы, меняем запятые на точки, убираем "руб."
-            cleaned = df[col].astype(str).str.replace(' ', '', regex=False)\
-                                             .str.replace(',', '.', regex=False)\
-                                             .str.replace('руб.', '', regex=False)\
-                                             .str.replace('₽', '', regex=False)
-            
-            converted = pd.to_numeric(cleaned, errors='coerce')
-            
-            # Если больше 70% строк стали числами - считаем колонку числовой
-            if converted.notna().sum() > len(converted) * 0.7:
-                df[col] = converted
-
-    return df
+        return df
     else:
         raise ValueError("Поддерживаются только форматы .csv, .xls, .xlsx")
