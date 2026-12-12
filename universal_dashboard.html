@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Дашборд</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: #f0f2f5;
+            padding: 20px;
+            color: #333;
+        }
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .header h1 { font-size: 28px; margin-bottom: 8px; }
+        .header .meta { opacity: 0.9; font-size: 14px; }
+
+        .filters {
+            background: white;
+            padding: 18px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .filter-group { display: flex; flex-direction: column; }
+        .filter-group label {
+            font-size: 12px;
+            color: #666;
+            margin-bottom: 5px;
+            font-weight: 600;
+        }
+        .filter-group select {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            min-width: 150px;
+        }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 25px;
+        }
+        .kpi-card {
+            background: white;
+            padding: 22px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            text-align: center;
+            border-left: 4px solid #667eea;
+        }
+        .kpi-value {
+            font-size: 30px;
+            font-weight: bold;
+            color: #2d3748;
+            margin-bottom: 6px;
+        }
+        .kpi-label { color: #718096; font-size: 13px; }
+
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+            margin-bottom: 25px;
+        }
+        .chart-card {
+            background: white;
+            padding: 22px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .chart-card h3 {
+            margin-bottom: 15px;
+            color: #2d3748;
+            font-size: 16px;
+        }
+        .chart-wrapper { position: relative; height: 280px; }
+
+        .info {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        .info h3 { margin-bottom: 12px; color: #2d3748; }
+        .info pre {
+            background: #f7fafc;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-size: 12px;
+            border: 1px solid #e2e8f0;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📊 Дашборд</h1>
+        <div class="meta">
+            Источник: {{ schema_summary.source }} |
+            Таблиц: {{ schema_summary.tables }} |
+            Связей: {{ schema_summary.relationships }}
+        </div>
+    </div>
+
+    {% if metrics.filters %}
+    <div class="filters">
+        {% for label, values in metrics.filters.items() %}
+        <div class="filter-group">
+            <label>{{ label }}</label>
+            <select>
+                <option>Все</option>
+                {% for v in values %}
+                <option>{{ v }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if metrics.kpi %}
+    <div class="kpi-grid">
+        {% for title, value in metrics.kpi.items() %}
+        <div class="kpi-card">
+            <div class="kpi-value">
+                {% if value > 10000 %}
+                    {{ "{:,.0f}".format(value) }}
+                {% elif value > 1 %}
+                    {{ "{:,.2f}".format(value) }}
+                {% else %}
+                    {{ value }}
+                {% endif %}
+            </div>
+            <div class="kpi-label">{{ title }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if metrics.charts %}
+    <div class="charts-grid">
+        {% for title, chart in metrics.charts.items() %}
+        <div class="chart-card">
+            <h3>{{ title }}</h3>
+            <div class="chart-wrapper">
+                <canvas id="chart_{{ loop.index }}"></canvas>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="info">
+        <h3>📋 Конфигурация (auto-generated)</h3>
+        <pre>{{ config | tojson(indent=2) }}</pre>
+    </div>
+
+    <script>
+        const colors = ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#fee140','#30cfd0'];
+
+        {% for title, chart in metrics.charts.items() %}
+        new Chart(document.getElementById('chart_{{ loop.index }}'), {
+            type: '{{ chart.type }}',
+            data: {
+                labels: {{ chart.labels | tojson }},
+                datasets: [{
+                    label: '{{ title }}',
+                    data: {{ chart.data | tojson }},
+                    backgroundColor: '{{ "#667eea" if chart.type == "line" else colors[loop.index0 % colors.length] }}',
+                    borderColor: '#667eea',
+                    borderWidth: 2,
+                    fill: {{ "false" if chart.type == "line" else "true" }}
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: {{ "false" if chart.type == "line" else "true" }} }
+                }
+            }
+        });
+        {% endfor %}
+    </script>
+</body>
+</html>
