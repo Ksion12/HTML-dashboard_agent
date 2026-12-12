@@ -2,199 +2,101 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>Дашборд</title>
+    <title>Универсальный Дашборд</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: 'Segoe UI', Arial, sans-serif;
-            background: #f0f2f5;
-            padding: 20px;
-            color: #333;
-        }
-        .header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 25px;
-            border-radius: 12px;
-            margin-bottom: 25px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-        }
-        .header h1 { font-size: 28px; margin-bottom: 8px; }
-        .header .meta { opacity: 0.9; font-size: 14px; }
-
-        .filters {
-            background: white;
-            padding: 18px;
-            border-radius: 10px;
-            margin-bottom: 25px;
-            display: flex;
-            gap: 15px;
-            flex-wrap: wrap;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-        }
-        .filter-group { display: flex; flex-direction: column; }
-        .filter-group label {
-            font-size: 12px;
-            color: #666;
-            margin-bottom: 5px;
-            font-weight: 600;
-        }
-        .filter-group select {
-            padding: 8px 12px;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-            font-size: 14px;
-            min-width: 150px;
-        }
-
-        .kpi-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 20px;
-            margin-bottom: 25px;
-        }
-        .kpi-card {
-            background: white;
-            padding: 22px;
-            border-radius: 10px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-            text-align: center;
-            border-left: 4px solid #667eea;
-        }
-        .kpi-value {
-            font-size: 30px;
-            font-weight: bold;
-            color: #2d3748;
-            margin-bottom: 6px;
-        }
-        .kpi-label { color: #718096; font-size: 13px; }
-
-        .charts-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
-            gap: 20px;
-            margin-bottom: 25px;
-        }
-        .chart-card {
-            background: white;
-            padding: 22px;
-            border-radius: 10px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-        }
-        .chart-card h3 {
-            margin-bottom: 15px;
-            color: #2d3748;
-            font-size: 16px;
-        }
-        .chart-wrapper { position: relative; height: 280px; }
-
-        .info {
-            background: white;
-            padding: 20px;
-            border-radius: 10px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-        }
-        .info h3 { margin-bottom: 12px; color: #2d3748; }
-        .info pre {
-            background: #f7fafc;
-            padding: 15px;
-            border-radius: 6px;
-            overflow-x: auto;
-            font-size: 12px;
-            border: 1px solid #e2e8f0;
-        }
+        body { background-color: #f8f9fa; padding: 30px; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .kpi-card { background: white; border-left: 5px solid #0d6efd; border-radius: 8px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); height: 100%; }
+        .kpi-title { font-size: 0.9rem; color: #6c757d; text-transform: uppercase; letter-spacing: 1px; }
+        .kpi-value { font-size: 1.8rem; font-weight: 700; color: #212529; margin-top: 10px; }
+        .chart-card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .chart-wrapper { position: relative; height: 300px; width: 100%; }
     </style>
 </head>
 <body>
-    <div class="header">
-        <h1>📊 Дашборд</h1>
-        <div class="meta">
-            Источник: {{ schema_summary.source }} |
-            Таблиц: {{ schema_summary.tables }} |
-            Связей: {{ schema_summary.relationships }}
-        </div>
-    </div>
-
-    {% if metrics.filters %}
-    <div class="filters">
-        {% for label, values in metrics.filters.items() %}
-        <div class="filter-group">
-            <label>{{ label }}</label>
-            <select>
-                <option>Все</option>
-                {% for v in values %}
-                <option>{{ v }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if metrics.kpi %}
-    <div class="kpi-grid">
-        {% for title, value in metrics.kpi.items() %}
-        <div class="kpi-card">
-            <div class="kpi-value">
-                {% if value > 10000 %}
-                    {{ "{:,.0f}".format(value) }}
-                {% elif value > 1 %}
-                    {{ "{:,.2f}".format(value) }}
-                {% else %}
-                    {{ value }}
-                {% endif %}
+    <div class="container-fluid">
+        <h2 class="mb-4 text-primary fw-bold">Автоматически сгенерированный дашборд</h2>
+        
+        <!-- Блок KPI -->
+        <div class="row mb-4">
+            {% for kpi in data.kpis %}
+            <div class="col-md-4 col-lg-3 mb-3">
+                <div class="kpi-card">
+                    <div class="kpi-title">{{ kpi.title }}</div>
+                    <div class="kpi-value">{{ kpi.val }}</div> <!-- Используем kpi.val -->
+                </div>
             </div>
-            <div class="kpi-label">{{ title }}</div>
+            {% endfor %}
         </div>
-        {% endfor %}
-    </div>
-    {% endif %}
 
-    {% if metrics.charts %}
-    <div class="charts-grid">
-        {% for title, chart in metrics.charts.items() %}
-        <div class="chart-card">
-            <h3>{{ title }}</h3>
-            <div class="chart-wrapper">
-                <canvas id="chart_{{ loop.index }}"></canvas>
+        <!-- Блок Графиков -->
+        <div class="row">
+            {% if data.line_chart %}
+            <div class="col-md-8">
+                <div class="chart-card">
+                    <h5 class="mb-3">{{ data.line_chart.title }}</h5>
+                    <div class="chart-wrapper">
+                        <canvas id="lineChart"></canvas>
+                    </div>
+                </div>
             </div>
+            {% endif %}
+
+            {% if data.pie_chart %}
+            <div class="col-md-4">
+                <div class="chart-card">
+                    <h5 class="mb-3">{{ data.pie_chart.title }}</h5>
+                    <div class="chart-wrapper">
+                        <canvas id="pieChart"></canvas>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
         </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    <div class="info">
-        <h3>📋 Конфигурация (auto-generated)</h3>
-        <pre>{{ config | tojson(indent=2) }}</pre>
     </div>
 
+    <!-- БЛОК SCRIPT -->
     <script>
-        const colors = ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#fee140','#30cfd0'];
-
-        {% for title, chart in metrics.charts.items() %}
-        new Chart(document.getElementById('chart_{{ loop.index }}'), {
-            type: '{{ chart.type }}',
+        {% if data.line_chart %}
+        const lineData = {
+            labels: {{ data.line_chart.labels | tojson }},
+            values: {{ data.line_chart.data_points | tojson }} // Используем data_points
+        };
+        new Chart(document.getElementById('lineChart'), {
+            type: 'line',
             data: {
-                labels: {{ chart.labels | tojson }},
+                labels: lineData.labels,
                 datasets: [{
-                    label: '{{ title }}',
-                    data: {{ chart.data | tojson }},
-                    backgroundColor: '{{ "#667eea" if chart.type == "line" else colors[loop.index0 % colors.length] }}',
-                    borderColor: '#667eea',
-                    borderWidth: 2,
-                    fill: {{ "false" if chart.type == "line" else "true" }}
+                    label: 'Значение',
+                    data: lineData.values,
+                    borderColor: '#0d6efd',
+                    backgroundColor: 'rgba(13, 110, 253, 0.1)',
+                    fill: true,
+                    tension: 0.4
                 }]
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: {{ "false" if chart.type == "line" else "true" }} }
-                }
-            }
+            options: { responsive: true, maintainAspectRatio: false }
         });
-        {% endfor %}
+        {% endif %}
+
+        {% if data.pie_chart %}
+        const pieData = {
+            labels: {{ data.pie_chart.labels | tojson }},
+            values: {{ data.pie_chart.data_points | tojson }} // Используем data_points
+        };
+        new Chart(document.getElementById('pieChart'), {
+            type: 'doughnut',
+            data: {
+                labels: pieData.labels,
+                datasets: [{
+                    data: pieData.values,
+                    backgroundColor: ['#0d6efd', '#198754', '#ffc107', '#dc3545', '#6f42c1', '#fd7e14']
+                }]
+            },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+        {% endif %}
     </script>
 </body>
 </html>
