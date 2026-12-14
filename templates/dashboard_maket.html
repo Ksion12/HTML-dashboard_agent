@@ -189,6 +189,26 @@
         return sign + abs_x.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
+    function buildGradient(min, max) {
+        const span = max - min;
+        if (span <= 0) {
+            if (min > 0) return 'linear-gradient(90deg, #198754 0%, #198754 100%)';
+            if (min < 0) return 'linear-gradient(90deg, #dc3545 0%, #dc3545 100%)';
+            return 'linear-gradient(90deg, #adb5bd 0%, #adb5bd 100%)';
+        }
+        const zeroPos = -min / span;   // где находится ноль в диапазоне [0..1]
+        if (zeroPos <= 0) {
+            // Все значения ≥ 0
+            return 'linear-gradient(90deg, #ffc107 0%, #198754 100%)';
+        } else if (zeroPos >= 1) {
+            // Все значения ≤ 0
+            return 'linear-gradient(90deg, #dc3545 0%, #ffc107 100%)';
+        } else {
+            // Пересекает ноль
+            return `linear-gradient(90deg, #dc3545 0%, #ffc107 ${(zeroPos * 100).toFixed(1)}%, #198754 100%)`;
+        }
+    }
+
     function escapeHtml(s) {
         if (s === null || s === undefined) return '';
         return String(s)
