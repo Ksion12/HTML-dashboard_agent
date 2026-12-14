@@ -159,15 +159,34 @@
     let barChartObj = null;
     let pieChartObj = null;
 
-    // Состояние сортировки таблицы
     let sortState = { col: null, dir: 1 };
     const TABLE_LIMIT = 200;
 
+    // ===== Форматирование (для таблицы — точные значения) =====
     function fmt(x, dec = 2) {
         if (x === null || x === undefined || isNaN(x)) return "—";
         x = Number(x);
         if (Math.abs(x) === Math.round(Math.abs(x))) return x.toLocaleString('ru-RU');
         return x.toLocaleString('ru-RU', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+
+    // ===== Форматирование KPI (сокращения: тыс., млн., млрд.) =====
+    function fmtKpi(x) {
+        if (x === null || x === undefined || isNaN(x)) return "—";
+        x = Number(x);
+        const abs_x = Math.abs(x);
+        const sign = x < 0 ? '-' : '';
+
+        const fmtDec = (v) => v.toFixed(1).replace('.', ',');
+
+        if (abs_x > 1_000_000_000) return sign + fmtDec(abs_x / 1_000_000_000) + ' млрд.';
+        if (abs_x > 1_000_000)     return sign + fmtDec(abs_x / 1_000_000) + ' млн.';
+        if (abs_x > 1_000)         return sign + fmtDec(abs_x / 1_000) + ' тыс.';
+
+        if (abs_x === Math.round(abs_x)) {
+            return sign + Math.round(abs_x).toLocaleString('ru-RU');
+        }
+        return sign + abs_x.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     function escapeHtml(s) {
@@ -201,7 +220,7 @@
 
     function renderKPIs(rows) {
         const kpis = [];
-        kpis.push({ title: 'Всего записей', val: rows.length.toLocaleString('ru-RU') });
+        kpis.push({ title: 'Всего записей', val: fmtKpi(rows.length) });
 
         const numCols = META.numeric_cols || [];
         numCols.forEach((col, idx) => {
@@ -211,22 +230,22 @@
             const sum = vals.reduce((a, b) => a + b, 0);
             const mean = sum / vals.length;
 
-            kpis.push({ title: 'Сумма: ' + col, val: fmt(sum) });
-            kpis.push({ title: 'Среднее: ' + col, val: fmt(mean) });
+            kpis.push({ title: 'Сумма: ' + col, val: fmtKpi(sum) });
+            kpis.push({ title: 'Среднее: ' + col, val: fmtKpi(mean) });
 
             if (idx === 0) {
-                kpis.push({ title: 'Мин: ' + col, val: fmt(Math.min(...vals)) });
-                kpis.push({ title: 'Макс: ' + col, val: fmt(Math.max(...vals)) });
+                kpis.push({ title: 'Мин: ' + col, val: fmtKpi(Math.min(...vals)) });
+                kpis.push({ title: 'Макс: ' + col, val: fmtKpi(Math.max(...vals)) });
 
                 const s = vals.slice().sort((a, b) => a - b);
                 const med = s.length % 2
                     ? s[(s.length - 1) / 2]
                     : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-                kpis.push({ title: 'Медиана: ' + col, val: fmt(med) });
+                kpis.push({ title: 'Медиана: ' + col, val: fmtKpi(med) });
 
                 const variance = vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) /
                                  (vals.length > 1 ? vals.length - 1 : 1);
-                kpis.push({ title: 'Ст. откл.: ' + col, val: fmt(Math.sqrt(variance)) });
+                kpis.push({ title: 'Ст. откл.: ' + col, val: fmtKpi(Math.sqrt(variance)) });
             }
         });
 
@@ -244,7 +263,7 @@
             if (entries.length) {
                 kpis.push({
                     title: `Топ «${catCol}» по ${primaryNum}`,
-                    val: `${entries[0][0]} · ${fmt(entries[0][1])}`
+                    val: `${entries[0][0]} · ${fmtKpi(entries[0][1])}`
                 });
                 const total = entries.reduce((a, e) => a + e[1], 0);
                 kpis.push({
@@ -254,7 +273,7 @@
             }
             kpis.push({
                 title: `Уникальных: ${catCol}`,
-                val: new Set(rows.map(r => r[catCol]).filter(v => v !== null && v !== undefined)).size
+                val: fmtKpi(new Set(rows.map(r => r[catCol]).filter(v => v !== null && v !== undefined)).size)
             });
         }
 
@@ -402,7 +421,6 @@
             return;
         }
 
-        // 1. Заголовок
         thead.innerHTML = '<tr>' + cols.map(c => {
             const active = sortState.col === c;
             const arrow = active ? (sortState.dir === 1 ? '▲' : '▼') : '↕';
@@ -413,7 +431,6 @@
                     </th>`;
         }).join('') + '</tr>';
 
-        // Привязка клика к заголовкам
         thead.querySelectorAll('th').forEach(th => {
             th.addEventListener('click', () => {
                 const col = th.dataset.col;
@@ -433,7 +450,6 @@
             return;
         }
 
-        // 2. Сортировка
         let sorted = rows.slice();
         if (sortState.col) {
             const col = sortState.col;
@@ -453,7 +469,6 @@
         const totalFiltered = sorted.length;
         const displayRows = sorted.slice(0, TABLE_LIMIT);
 
-        // 3. Диапазоны min/max для числовых колонок (по всем отфильтрованным строкам)
         const ranges = {};
         cols.forEach(c => {
             if (numCols.has(c) && !idCols.has(c)) {
@@ -470,19 +485,16 @@
             }
         });
 
-        // 4. Тело таблицы
         tbody.innerHTML = displayRows.map(r => {
             return '<tr>' + cols.map(c => {
                 const val = r[c];
                 const isNull = val === null || val === undefined || val === '' || val === 'nan';
 
-                // ID-колонка
                 if (idCols.has(c)) {
                     if (isNull) return `<td class="id-cell null-val">—</td>`;
                     return `<td class="id-cell">${escapeHtml(val)}</td>`;
                 }
 
-                // Числовая колонка с DataLens-индикатором
                 if (numCols.has(c)) {
                     if (isNull) return `<td class="num-cell"><div class="num-wrap"><span class="null-val">—</span></div></td>`;
                     const num = Number(val);
@@ -504,7 +516,6 @@
                     </td>`;
                 }
 
-                // Обычная текстовая / дата
                 if (isNull) return `<td><span class="null-val">—</span></td>`;
                 return `<td>${escapeHtml(val)}</td>`;
             }).join('') + '</tr>';
