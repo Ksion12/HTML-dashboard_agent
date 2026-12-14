@@ -31,15 +31,33 @@ def _is_id_col(col) -> bool:
 
 
 def _fmt(x, decimals=2):
+    """
+    Форматирует KPI-значение с сокращениями: тыс., млн., млрд.
+    Пороги: > 10 000 → тыс., > 10 000 000 → млн., > 10 000 000 000 → млрд.
+    """
     if pd.isna(x):
         return "—"
     try:
         x = float(x)
     except (TypeError, ValueError):
         return str(x)
-    if abs(x) == int(abs(x)):
-        return f"{int(x):,}"
-    return f"{x:,.{decimals}f}"
+
+    abs_x = abs(x)
+    sign = '-' if x < 0 else ''
+
+    if abs_x > 10_000_000_000:
+        num = f"{abs_x / 1_000_000_000:.1f}".replace('.', ',')
+        return f"{sign}{num} млрд."
+    if abs_x > 10_000_000:
+        num = f"{abs_x / 1_000_000:.1f}".replace('.', ',')
+        return f"{sign}{num} млн."
+    if abs_x > 10_000:
+        num = f"{abs_x / 1_000:.1f}".replace('.', ',')
+        return f"{sign}{num} тыс."
+
+    if abs_x == int(abs_x):
+        return f"{sign}{int(abs_x):,}".replace(',', ' ')
+    return f"{sign}{abs_x:,.{decimals}f}".replace(',', ' ').replace('.', ',')
 
 
 def _try_parse_dates(series: pd.Series) -> pd.Series:
