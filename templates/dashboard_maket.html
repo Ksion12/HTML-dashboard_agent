@@ -11,16 +11,48 @@
         .kpi-title { font-size: 0.9rem; color: #6c757d; text-transform: uppercase; letter-spacing: 1px; }
         .kpi-value { font-size: 1.8rem; font-weight: 700; color: #212529; margin-top: 10px; }
         .chart-card { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 20px; }
-        .chart-wrapper { position: relative; height: 300px; width: 100%; }
+        .chart-wrapper { position: relative; height: 280px; width: 100%; }
         .filter-panel { background: white; border-radius: 8px; padding: 15px 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 20px; }
         .filter-label { font-size: 0.75rem; color: #6c757d; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+
+        /* Таблица */
+        .table-section { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-top: 25px; }
+        .table-scroll { max-height: 520px; overflow: auto; border: 1px solid #e9ecef; border-radius: 8px; }
+        .data-table { margin-bottom: 0; font-size: 0.9rem; }
+        .data-table thead th {
+            position: sticky; top: 0; z-index: 2;
+            background: #f8f9fa; color: #495057;
+            font-weight: 600; border-bottom: 2px solid #dee2e6;
+            cursor: pointer; user-select: none; white-space: nowrap;
+        }
+        .data-table thead th:hover { background: #eef2ff; }
+        .sort-arrow { font-size: 0.75rem; opacity: 0.5; margin-left: 4px; }
+        .sort-arrow.active { opacity: 1; color: #0d6efd; }
+        .data-table tbody tr:hover { background-color: #f1f5ff; }
+        .data-table td { vertical-align: middle; }
+
+        /* DataLens-подобный линейный индикатор */
+        .num-cell { min-width: 130px; }
+        .num-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+        .num-val { font-variant-numeric: tabular-nums; font-weight: 600; color: #212529; }
+        .dl-bar-track {
+            width: 100%; height: 5px; background: #e9ecef;
+            border-radius: 6px; overflow: hidden;
+        }
+        .dl-bar-fill {
+            height: 100%; border-radius: 6px;
+            background: linear-gradient(90deg, #60a5fa 0%, #4f46e5 100%);
+            transition: width 0.25s ease;
+        }
+        .id-cell { font-family: monospace; color: #6c757d; text-align: right; }
+        .null-val { color: #adb5bd; }
+        .table-meta { font-size: 0.85rem; color: #6c757d; }
     </style>
 </head>
 <body>
 <div class="container-fluid">
     <h2 class="mb-4 text-primary fw-bold">Автоматически сгенерированный дашборд</h2>
 
-    <!-- ПАНЕЛЬ ФИЛЬТРОВ -->
     {% if data.filters or data.meta.date_col %}
     <div class="filter-panel">
         <div class="row g-3 align-items-end">
@@ -29,7 +61,7 @@
                 <div class="filter-label">{{ f.col }}</div>
                 <select class="form-select cat-filter" data-col="{{ f.col }}">
                     <option value="__ALL__">Все</option>
-                    {% for v in f.values %}
+                    {% for v in f.options %}
                     <option value="{{ v }}">{{ v }}</option>
                     {% endfor %}
                 </select>
@@ -54,7 +86,6 @@
     </div>
     {% endif %}
 
-    <!-- KPI (заполняется из JS, чтобы пересчитываться при фильтрации) -->
     <div class="row mb-4" id="kpiContainer">
         {% for kpi in data.kpis %}
         <div class="col-md-4 col-lg-3 mb-3">
@@ -66,31 +97,72 @@
         {% endfor %}
     </div>
 
-    <!-- ГРАФИКИ -->
     <div class="row">
-        <div class="col-md-8">
+        {% for chart in data.time_charts %}
+        <div class="col-md-6">
             <div class="chart-card">
-                <h5 class="mb-3" id="lineTitle">{{ data.line_chart.title if data.line_chart else 'Динамика' }}</h5>
-                <div class="chart-wrapper"><canvas id="lineChart"></canvas></div>
+                <h5 class="mb-3">{{ chart.title }}</h5>
+                <div class="chart-wrapper">
+                    <canvas id="timeChart_{{ chart.granularity }}"></canvas>
+                </div>
             </div>
         </div>
+        {% endfor %}
+
+        {% if data.bar_chart %}
+        <div class="col-md-6">
+            <div class="chart-card">
+                <h5 class="mb-3">{{ data.bar_chart.title }}</h5>
+                <div class="chart-wrapper">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if data.pie_chart %}
         <div class="col-md-4">
             <div class="chart-card">
-                <h5 class="mb-3" id="pieTitle">{{ data.pie_chart.title if data.pie_chart else 'Срез' }}</h5>
-                <div class="chart-wrapper"><canvas id="pieChart"></canvas></div>
+                <h5 class="mb-3">{{ data.pie_chart.title }}</h5>
+                <div class="chart-wrapper">
+                    <canvas id="pieChart"></canvas>
+                </div>
             </div>
+        </div>
+        {% endif %}
+    </div>
+
+    {% if not data.time_charts and not data.bar_chart and not data.pie_chart %}
+    <div class="alert alert-info">Недостаточно данных для построения графиков.</div>
+    {% endif %}
+
+    <!-- ОБЩАЯ ТАБЛИЦА ДАННЫХ -->
+    <div class="table-section" id="tableSection">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h5 class="mb-0">📋 Общая таблица данных</h5>
+            <div class="table-meta" id="tableInfo">—</div>
+        </div>
+        <div class="table-scroll">
+            <table class="table table-sm table-hover data-table" id="dataTable">
+                <thead id="tableHead"></thead>
+                <tbody id="tableBody"></tbody>
+            </table>
         </div>
     </div>
 </div>
 
 <script>
-    // ===== Данные из Python =====
     const RAW_DATA = {{ data.raw_data | tojson }};
     const META = {{ data.meta | tojson }};
 
-    let lineChartObj = null, pieChartObj = null;
+    let timeChartObjs = {};
+    let barChartObj = null;
+    let pieChartObj = null;
 
-    // ===== Форматирование чисел =====
+    // Состояние сортировки таблицы
+    let sortState = { col: null, dir: 1 };
+    const TABLE_LIMIT = 200;
+
     function fmt(x, dec = 2) {
         if (x === null || x === undefined || isNaN(x)) return "—";
         x = Number(x);
@@ -98,7 +170,13 @@
         return x.toLocaleString('ru-RU', { minimumFractionDigits: dec, maximumFractionDigits: dec });
     }
 
-    // ===== Фильтрация =====
+    function escapeHtml(s) {
+        if (s === null || s === undefined) return '';
+        return String(s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
     function getFilteredRows() {
         let rows = RAW_DATA.slice();
 
@@ -113,119 +191,343 @@
         const dFrom = document.getElementById('dateFrom');
         const dTo = document.getElementById('dateTo');
         if (META.date_col && dFrom && dFrom.value) {
-            rows = rows.filter(r => r[META.date_col] && r[META.date_col] >= dFrom.value);
+            rows = rows.filter(r => r[META.date_col] && r[META.date_col].slice(0, 10) >= dFrom.value);
         }
         if (META.date_col && dTo && dTo.value) {
-            rows = rows.filter(r => r[META.date_col] && r[META.date_col] <= dTo.value);
+            rows = rows.filter(r => r[META.date_col] && r[META.date_col].slice(0, 10) <= dTo.value);
         }
         return rows;
     }
 
-    // ===== Пересчёт KPI =====
     function renderKPIs(rows) {
         const kpis = [];
         kpis.push({ title: 'Всего записей', val: rows.length.toLocaleString('ru-RU') });
 
-        const numCol = META.numeric_col;
-        if (numCol) {
-            const vals = rows.map(r => Number(r[numCol])).filter(v => !isNaN(v) && v !== null);
-            if (vals.length) {
-                kpis.push({ title: 'Сумма: ' + numCol, val: fmt(vals.reduce((a, b) => a + b, 0)) });
-                kpis.push({ title: 'Среднее: ' + numCol, val: fmt(vals.reduce((a, b) => a + b, 0) / vals.length) });
-                kpis.push({ title: 'Мин: ' + numCol, val: fmt(Math.min(...vals)) });
-                kpis.push({ title: 'Макс: ' + numCol, val: fmt(Math.max(...vals)) });
+        const numCols = META.numeric_cols || [];
+        numCols.forEach((col, idx) => {
+            const vals = rows.map(r => Number(r[col])).filter(v => !isNaN(v) && v !== null);
+            if (!vals.length) return;
+
+            const sum = vals.reduce((a, b) => a + b, 0);
+            const mean = sum / vals.length;
+
+            kpis.push({ title: 'Сумма: ' + col, val: fmt(sum) });
+            kpis.push({ title: 'Среднее: ' + col, val: fmt(mean) });
+
+            if (idx === 0) {
+                kpis.push({ title: 'Мин: ' + col, val: fmt(Math.min(...vals)) });
+                kpis.push({ title: 'Макс: ' + col, val: fmt(Math.max(...vals)) });
+
                 const s = vals.slice().sort((a, b) => a - b);
                 const med = s.length % 2
                     ? s[(s.length - 1) / 2]
                     : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-                kpis.push({ title: 'Медиана: ' + numCol, val: fmt(med) });
+                kpis.push({ title: 'Медиана: ' + col, val: fmt(med) });
+
+                const variance = vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) /
+                                 (vals.length > 1 ? vals.length - 1 : 1);
+                kpis.push({ title: 'Ст. откл.: ' + col, val: fmt(Math.sqrt(variance)) });
             }
-        }
+        });
 
         const catCol = META.cat_col;
-        if (catCol && numCol) {
+        const primaryNum = META.numeric_col;
+        if (catCol && primaryNum) {
             const agg = {};
             rows.forEach(r => {
                 const k = r[catCol];
-                const v = Number(r[numCol]);
+                const v = Number(r[primaryNum]);
                 if (k === null || k === undefined || isNaN(v)) return;
                 agg[k] = (agg[k] || 0) + v;
             });
             const entries = Object.entries(agg).sort((a, b) => b[1] - a[1]);
             if (entries.length) {
-                kpis.push({ title: `Топ «${catCol}» по ${numCol}`, val: `${entries[0][0]} · ${fmt(entries[0][1])}` });
+                kpis.push({
+                    title: `Топ «${catCol}» по ${primaryNum}`,
+                    val: `${entries[0][0]} · ${fmt(entries[0][1])}`
+                });
                 const total = entries.reduce((a, e) => a + e[1], 0);
-                kpis.push({ title: `Доля лидера (${entries[0][0]})`, val: total ? (entries[0][1] / total * 100).toFixed(1) + '%' : '—' });
+                kpis.push({
+                    title: `Доля лидера (${entries[0][0]})`,
+                    val: total ? (entries[0][1] / total * 100).toFixed(1) + '%' : '—'
+                });
             }
-            kpis.push({ title: `Уникальных: ${catCol}`, val: new Set(rows.map(r => r[catCol]).filter(v => v !== null && v !== undefined)).size });
+            kpis.push({
+                title: `Уникальных: ${catCol}`,
+                val: new Set(rows.map(r => r[catCol]).filter(v => v !== null && v !== undefined)).size
+            });
         }
 
         document.getElementById('kpiContainer').innerHTML = kpis.map(k => `
             <div class="col-md-4 col-lg-3 mb-3">
                 <div class="kpi-card">
-                    <div class="kpi-title">${k.title}</div>
-                    <div class="kpi-value">${k.val}</div>
+                    <div class="kpi-title">${escapeHtml(k.title)}</div>
+                    <div class="kpi-value">${escapeHtml(k.val)}</div>
                 </div>
             </div>`).join('');
     }
 
-    // ===== Пересчёт графиков =====
-    function renderCharts(rows) {
+    function computeTimeSeries(rows, gran) {
         const numCol = META.numeric_col;
         const dateCol = META.date_col;
-        const catCol = META.cat_col;
+        if (!numCol || !dateCol) return { labels: [], values: [] };
 
-        // Линейный
-        if (lineChartObj) { lineChartObj.destroy(); lineChartObj = null; }
-        const lineCanvas = document.getElementById('lineChart');
-        if (lineCanvas && dateCol && numCol) {
-            const byMonth = {};
-            rows.forEach(r => {
-                const d = r[dateCol];
-                const v = Number(r[numCol]);
-                if (!d || isNaN(v)) return;
-                const m = d.slice(0, 7); // YYYY-MM
-                byMonth[m] = (byMonth[m] || 0) + v;
-            });
-            const labels = Object.keys(byMonth).sort();
-            const values = labels.map(l => Math.round(byMonth[l] * 100) / 100);
-            lineChartObj = new Chart(lineCanvas, {
-                type: 'line',
-                data: { labels, datasets: [{ label: 'Значение', data: values, borderColor: '#0d6efd', backgroundColor: 'rgba(13,110,253,0.1)', fill: true, tension: 0.4 }] },
-                options: { responsive: true, maintainAspectRatio: false }
-            });
-        }
+        const agg = {};
+        rows.forEach(r => {
+            const ts = r[dateCol];
+            if (!ts) return;
+            const v = Number(r[numCol]);
+            if (isNaN(v)) return;
 
-        // Круговая
-        if (pieChartObj) { pieChartObj.destroy(); pieChartObj = null; }
-        const pieCanvas = document.getElementById('pieChart');
-        if (pieCanvas && catCol) {
-            const byCat = {};
-            rows.forEach(r => {
-                const k = r[catCol];
-                if (k === null || k === undefined) return;
-                byCat[k] = (byCat[k] || 0) + 1;
-            });
-            const labels = Object.keys(byCat);
-            const values = labels.map(l => byCat[l]);
-            pieChartObj = new Chart(pieCanvas, {
-                type: 'doughnut',
-                data: { labels, datasets: [{ data: values, backgroundColor: ['#0d6efd', '#198754', '#ffc107', '#dc3545', '#6f42c1', '#fd7e14', '#20c997', '#e83e8c'] }] },
-                options: { responsive: true, maintainAspectRatio: false }
-            });
-        }
+            let key;
+            if (gran === 'year') key = ts.slice(0, 4);
+            else if (gran === 'month') key = ts.slice(0, 7);
+            else if (gran === 'day') key = ts.slice(0, 10);
+            else if (gran === 'hour') key = ts.length >= 13 ? ts.slice(0, 13) + ':00' : ts.slice(0, 10);
+            else if (gran === 'minute') {
+                key = ts.length >= 16
+                    ? ts.slice(0, 16)
+                    : (ts.length >= 13 ? ts.slice(0, 13) + ':00' : ts.slice(0, 10));
+            } else return;
+
+            agg[key] = (agg[key] || 0) + v;
+        });
+
+        const labels = Object.keys(agg).sort();
+        const values = labels.map(l => Math.round(agg[l] * 100) / 100);
+        return { labels, values };
     }
 
-    // ===== Оркестрация =====
+    function renderTimeCharts(rows) {
+        const grans = META.granularities || [];
+        Object.values(timeChartObjs).forEach(c => c.destroy());
+        timeChartObjs = {};
+
+        grans.forEach(gran => {
+            const canvas = document.getElementById('timeChart_' + gran);
+            if (!canvas) return;
+
+            const { labels, values } = computeTimeSeries(rows, gran);
+            timeChartObjs[gran] = new Chart(canvas, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Значение',
+                        data: values,
+                        borderColor: '#0d6efd',
+                        backgroundColor: 'rgba(13,110,253,0.1)',
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: labels.length > 40 ? 0 : 2
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false }
+            });
+        });
+    }
+
+    function renderBarChart(rows) {
+        if (barChartObj) { barChartObj.destroy(); barChartObj = null; }
+        const canvas = document.getElementById('barChart');
+        const catCol = META.cat_col;
+        const numCol = META.numeric_col;
+        if (!canvas || !catCol || !numCol) return;
+
+        const agg = {};
+        rows.forEach(r => {
+            const k = r[catCol];
+            const v = Number(r[numCol]);
+            if (k === null || k === undefined || isNaN(v)) return;
+            agg[k] = (agg[k] || 0) + v;
+        });
+
+        const entries = Object.entries(agg).sort((a, b) => b[1] - a[1]).slice(0, 15);
+        barChartObj = new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels: entries.map(e => e[0]),
+                datasets: [{
+                    label: 'Сумма',
+                    data: entries.map(e => Math.round(e[1] * 100) / 100),
+                    backgroundColor: '#0d6efd'
+                }]
+            },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    }
+
+    function renderPieChart(rows) {
+        if (pieChartObj) { pieChartObj.destroy(); pieChartObj = null; }
+        const canvas = document.getElementById('pieChart');
+        const catCol = META.cat_col;
+        if (!canvas || !catCol) return;
+
+        const byCat = {};
+        rows.forEach(r => {
+            const k = r[catCol];
+            if (k === null || k === undefined) return;
+            byCat[k] = (byCat[k] || 0) + 1;
+        });
+
+        const labels = Object.keys(byCat);
+        const values = labels.map(l => byCat[l]);
+
+        pieChartObj = new Chart(canvas, {
+            type: 'doughnut',
+            data: {
+                labels: labels,
+                datasets: [{
+                    data: values,
+                    backgroundColor: ['#0d6efd', '#198754', '#ffc107', '#dc3545', '#6f42c1', '#fd7e14', '#20c997', '#e83e8c']
+                }]
+            },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    }
+
+    // ===== ТАБЛИЦА С DATALENS-ИНДИКАТОРАМИ =====
+    function renderTable(rows) {
+        const cols = META.table_cols || [];
+        const numCols = new Set(META.all_numeric_cols || []);
+        const idCols = new Set(META.id_cols || []);
+        const thead = document.getElementById('tableHead');
+        const tbody = document.getElementById('tableBody');
+        const info = document.getElementById('tableInfo');
+
+        if (!cols.length) {
+            thead.innerHTML = '';
+            tbody.innerHTML = '<tr><td class="text-center text-muted py-4">Нет колонок для отображения</td></tr>';
+            info.textContent = '';
+            return;
+        }
+
+        // 1. Заголовок
+        thead.innerHTML = '<tr>' + cols.map(c => {
+            const active = sortState.col === c;
+            const arrow = active ? (sortState.dir === 1 ? '▲' : '▼') : '↕';
+            const align = numCols.has(c) || idCols.has(c) ? 'text-end' : '';
+            return `<th class="${align}" data-col="${escapeHtml(c)}">
+                        ${escapeHtml(c)}
+                        <span class="sort-arrow ${active ? 'active' : ''}">${arrow}</span>
+                    </th>`;
+        }).join('') + '</tr>';
+
+        // Привязка клика к заголовкам
+        thead.querySelectorAll('th').forEach(th => {
+            th.addEventListener('click', () => {
+                const col = th.dataset.col;
+                if (sortState.col === col) {
+                    sortState.dir *= -1;
+                } else {
+                    sortState.col = col;
+                    sortState.dir = 1;
+                }
+                renderTable(getFilteredRows());
+            });
+        });
+
+        if (!rows.length) {
+            tbody.innerHTML = `<tr><td colspan="${cols.length}" class="text-center text-muted py-4">Нет данных, удовлетворяющих фильтрам</td></tr>`;
+            info.textContent = '0 строк';
+            return;
+        }
+
+        // 2. Сортировка
+        let sorted = rows.slice();
+        if (sortState.col) {
+            const col = sortState.col;
+            const isNum = numCols.has(col) || idCols.has(col);
+            sorted.sort((a, b) => {
+                let va = a[col], vb = b[col];
+                if (va === null || va === undefined) return 1;
+                if (vb === null || vb === undefined) return -1;
+                if (isNum) {
+                    const na = Number(va), nb = Number(vb);
+                    if (!isNaN(na) && !isNaN(nb)) return (na - nb) * sortState.dir;
+                }
+                return String(va).localeCompare(String(vb), 'ru') * sortState.dir;
+            });
+        }
+
+        const totalFiltered = sorted.length;
+        const displayRows = sorted.slice(0, TABLE_LIMIT);
+
+        // 3. Диапазоны min/max для числовых колонок (по всем отфильтрованным строкам)
+        const ranges = {};
+        cols.forEach(c => {
+            if (numCols.has(c) && !idCols.has(c)) {
+                let min = Infinity, max = -Infinity;
+                rows.forEach(r => {
+                    const v = Number(r[c]);
+                    if (!isNaN(v) && r[c] !== null && r[c] !== undefined) {
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
+                });
+                if (min === Infinity) { min = 0; max = 1; }
+                ranges[c] = { min, max };
+            }
+        });
+
+        // 4. Тело таблицы
+        tbody.innerHTML = displayRows.map(r => {
+            return '<tr>' + cols.map(c => {
+                const val = r[c];
+                const isNull = val === null || val === undefined || val === '' || val === 'nan';
+
+                // ID-колонка
+                if (idCols.has(c)) {
+                    if (isNull) return `<td class="id-cell null-val">—</td>`;
+                    return `<td class="id-cell">${escapeHtml(val)}</td>`;
+                }
+
+                // Числовая колонка с DataLens-индикатором
+                if (numCols.has(c)) {
+                    if (isNull) return `<td class="num-cell"><div class="num-wrap"><span class="null-val">—</span></div></td>`;
+                    const num = Number(val);
+                    if (isNaN(num)) return `<td class="num-cell"><div class="num-wrap"><span>${escapeHtml(val)}</span></div></td>`;
+
+                    const { min, max } = ranges[c] || { min: 0, max: 1 };
+                    const span = max - min;
+                    let t = span === 0 ? 0.5 : (num - min) / span;
+                    t = Math.max(0, Math.min(1, t));
+                    const pct = Math.round(t * 100);
+
+                    return `<td class="num-cell" title="min: ${fmt(min)} · max: ${fmt(max)} · шкала: ${pct}%">
+                        <div class="num-wrap">
+                            <span class="num-val">${fmt(num)}</span>
+                            <div class="dl-bar-track">
+                                <div class="dl-bar-fill" style="width: ${pct}%"></div>
+                            </div>
+                        </div>
+                    </td>`;
+                }
+
+                // Обычная текстовая / дата
+                if (isNull) return `<td><span class="null-val">—</span></td>`;
+                return `<td>${escapeHtml(val)}</td>`;
+            }).join('') + '</tr>';
+        }).join('');
+
+        info.textContent = totalFiltered > TABLE_LIMIT
+            ? `Показано ${TABLE_LIMIT} из ${totalFiltered.toLocaleString('ru-RU')} строк (отфильтровано)`
+            : `Показано ${totalFiltered.toLocaleString('ru-RU')} строк`;
+    }
+
     function applyFilters() {
         const rows = getFilteredRows();
         renderKPIs(rows);
-        renderCharts(rows);
+        renderTimeCharts(rows);
+        renderBarChart(rows);
+        renderPieChart(rows);
+        renderTable(rows);
     }
 
     document.querySelectorAll('.cat-filter, #dateFrom, #dateTo').forEach(el => {
         el.addEventListener('change', applyFilters);
     });
+
     const resetBtn = document.getElementById('resetFilters');
     if (resetBtn) {
         resetBtn.addEventListener('click', () => {
@@ -238,8 +540,7 @@
         });
     }
 
-    // Первичная отрисовка графиков (KPI уже отрисованы Python'ом)
-    renderCharts(RAW_DATA);
+    applyFilters();
 </script>
 </body>
 </html>
