@@ -33,7 +33,7 @@ def _is_id_col(col) -> bool:
 def _fmt(x, decimals=2):
     """
     Форматирует KPI-значение с сокращениями: тыс., млн., млрд.
-    Пороги: > 10 000 → тыс., > 10 000 000 → млн., > 10 000 000 000 → млрд.
+    Пороги: > 1 000 → тыс., > 1 000 000 → млн., > 1 000 000 000 → млрд.
     """
     if pd.isna(x):
         return "—"
@@ -45,13 +45,13 @@ def _fmt(x, decimals=2):
     abs_x = abs(x)
     sign = '-' if x < 0 else ''
 
-    if abs_x > 10_000_000_000:
+    if abs_x > 1_000_000_000:
         num = f"{abs_x / 1_000_000_000:.1f}".replace('.', ',')
         return f"{sign}{num} млрд."
-    if abs_x > 10_000_000:
+    if abs_x > 1_000_000:
         num = f"{abs_x / 1_000_000:.1f}".replace('.', ',')
         return f"{sign}{num} млн."
-    if abs_x > 10_000:
+    if abs_x > 1_000:
         num = f"{abs_x / 1_000:.1f}".replace('.', ',')
         return f"{sign}{num} тыс."
 
