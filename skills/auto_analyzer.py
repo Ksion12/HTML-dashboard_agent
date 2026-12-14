@@ -1,9 +1,36 @@
 import pandas as pd
 import numpy as np
-import json
+import re
 
 
-def _fmt(x, decimals: int = 2) -> str:
+DATE_NAME_HINTS = [
+    'date', 'дата', 'time', 'время', 'month', 'месяц', 'year', 'год',
+    'day', 'день', 'hour', 'час', 'min', 'timestamp', 'dt', 'period', 'период'
+]
+
+_NON_ID_WORDS = {
+    'valid', 'paid', 'liquid', 'grid', 'void', 'humid',
+    'solid', 'rapid', 'hybrid', 'timid', 'stupid', 'splendid',
+}
+
+
+def _is_id_col(col) -> bool:
+    """Определяет, является ли колонка идентификатором."""
+    c = str(col).lower().strip()
+    if c in ('id', 'uuid', 'guid', 'инн', 'снилс'):
+        return True
+    if c.endswith('_id') or c.endswith('-id') or c.endswith('ид'):
+        return True
+    if c.startswith('id_') or c.startswith('id-'):
+        return True
+    if c.endswith('id') and c not in _NON_ID_WORDS:
+        return True
+    if re.search(r'(^|[_\- ])(код|номер)($|[_\- ])', c):
+        return True
+    return False
+
+
+def _fmt(x, decimals=2):
     if pd.isna(x):
         return "—"
     try:
@@ -15,10 +42,83 @@ def _fmt(x, decimals: int = 2) -> str:
     return f"{x:,.{decimals}f}"
 
 
+def _try_parse_dates(series: pd.Series) -> pd.Series:
+    s = series.astype(str).str.strip()
+    s = s.replace(['nan', 'None', 'none', '', ' ', '-', '.'], np.nan)
+    try:
+        return pd.to_datetime(s, errors='coerce', dayfirst=True, format='mixed')
+    except Exception:
+        return pd.to_datetime(s, errors='coerce', dayfirst=True)
+
+
+def _detect_granularities(s: pd.Series):
+    s = s.dropna()
+    if s.empty:
+        return []
+
+    grans = []
+
+    if s.dt.year.nunique() >= 2:
+        grans.append(('year', '%Y', 'по годам'))
+
+    if s.dt.strftime('%Y-%m').nunique() >= 2:
+        grans.append(('month', '%Y-%m', 'по месяцам'))
+
+    if s.dt.strftime('%Y-%m-%d').nunique() >= 2:
+        grans.append(('day', '%Y-%m-%d', 'по дням'))
+
+    has_time = bool(
+        (s.dt.hour != 0).any() or
+        (s.dt.minute != 0).any() or
+        (s.dt.second != 0).any()
+    )
+
+    if has_time:
+        if s.dt.strftime('%Y-%m-%d %H').nunique() >= 2:
+            grans.append(('hour', '%Y-%m-%d %H:00', 'по часам'))
+        if (
+            s.dt.strftime('%Y-%m-%d %H:%M').nunique() >= 2 and
+            (s.dt.minute.nunique() >= 2 or s.dt.second.nunique() >= 2)
+        ):
+            grans.append(('minute', '%Y-%m-%d %H:%M', 'по минутам'))
+
+    return grans
+
+
+def _build_time_charts(df, date_col, num_col, grans):
+    if not date_col or not num_col:
+        return []
+
+    sub = df.dropna(subset=[date_col, num_col]).copy()
+    if sub.empty:
+        return []
+
+    charts = []
+    MAX_POINTS = 2000
+
+    for gran, fmt, suffix in grans:
+        sub['_p'] = sub[date_col].dt.strftime(fmt)
+        agg = sub.groupby('_p')[num_col].sum().sort_index()
+
+        if len(agg) < 2 or len(agg) > MAX_POINTS:
+            continue
+
+        charts.append({
+            "granularity": gran,
+            "title": f"Динамика {num_col} {suffix}",
+            "labels": agg.index.tolist(),
+            "data_points": [float(round(x, 2)) for x in agg.values],
+        })
+
+    return charts
+
+
 def analyze_data(df: pd.DataFrame) -> dict:
+    df = df.copy()
     result = {
         "kpis": [],
-        "line_chart": None,
+        "time_charts": [],
+        "bar_chart": None,
         "pie_chart": None,
         "filters": [],
         "meta": {},
@@ -29,9 +129,13 @@ def analyze_data(df: pd.DataFrame) -> dict:
         return result
 
     # ---------- 1. Типы колонок ----------
-    numeric_cols = [
+    all_numeric_cols = [
         c for c in df.select_dtypes(include=['number']).columns.tolist()
-        if not str(c).lower().endswith('id') and str(c).lower() != 'id'
+        if not _is_id_col(c)
+    ]
+    id_cols = [
+        c for c in df.columns.tolist()
+        if _is_id_col(c)
     ]
 
     cat_col = None
@@ -40,13 +144,31 @@ def analyze_data(df: pd.DataFrame) -> dict:
             cat_col = col
             break
 
+    # Поиск даты
     date_cols = df.select_dtypes(include=['datetime', 'datetimetz']).columns.tolist()
-    date_col = date_cols[0] if date_cols else None
+    if not date_cols:
+        for col in df.select_dtypes(include=['object']).columns:
+            name_hint = any(k in str(col).lower() for k in DATE_NAME_HINTS)
+            sample = df[col].dropna().astype(str).head(50)
+            if sample.empty:
+                continue
+            has_sep = sample.str.contains(r'[-./:]').any()
+            has_digit = sample.str.contains(r'\d').any()
+            looks = name_hint or (has_sep and has_digit)
+            if looks:
+                parsed = _try_parse_dates(df[col])
+                if parsed.notna().mean() > 0.7:
+                    df[col] = parsed
+                    date_cols.append(col)
+                    break
 
-    # ---------- 2. KPI (первичный рендер) ----------
+    date_col = date_cols[0] if date_cols else None
+    primary_num = all_numeric_cols[0] if all_numeric_cols else None
+
+    # ---------- 2. KPI ----------
     result["kpis"].append({"title": "Всего записей", "val": f"{len(df):,}"})
 
-    for i, col in enumerate(numeric_cols[:3]):
+    for i, col in enumerate(all_numeric_cols[:3]):
         s = df[col].dropna()
         if s.empty:
             continue
@@ -58,13 +180,12 @@ def analyze_data(df: pd.DataFrame) -> dict:
             result["kpis"].append({"title": f"Медиана: {col}", "val": _fmt(s.median())})
             result["kpis"].append({"title": f"Ст. откл.: {col}", "val": _fmt(s.std())})
 
-    if cat_col and numeric_cols:
-        num_col = numeric_cols[0]
-        agg = df.groupby(cat_col)[num_col].sum().sort_values(ascending=False)
+    if cat_col and primary_num:
+        agg = df.groupby(cat_col)[primary_num].sum().sort_values(ascending=False)
         if not agg.empty:
             top_name, top_value = agg.index[0], agg.iloc[0]
             result["kpis"].append({
-                "title": f"Топ «{cat_col}» по {num_col}",
+                "title": f"Топ «{cat_col}» по {primary_num}",
                 "val": f"{top_name} · {_fmt(top_value)}",
             })
             total = agg.sum()
@@ -78,20 +199,37 @@ def analyze_data(df: pd.DataFrame) -> dict:
             "val": f"{df[cat_col].nunique()}",
         })
 
-    # ---------- 3. Динамика ----------
-    if date_col and numeric_cols:
-        num_col = numeric_cols[0]
-        clean_df = df.dropna(subset=[date_col, num_col]).copy()
-        if not clean_df.empty:
-            clean_df['_period'] = clean_df[date_col].dt.strftime('%Y-%m')
-            dyn = clean_df.groupby('_period')[num_col].sum().reset_index()
-            result["line_chart"] = {
-                "title": f"Динамика {num_col} по месяцам",
-                "labels": dyn['_period'].tolist(),
-                "data_points": [float(x) for x in dyn[num_col].round(2).tolist()],
+    # ---------- 3. Временные графики ----------
+    has_time = False
+    grans = []
+    if date_col:
+        s = df[date_col].dropna()
+        if not s.empty:
+            has_time = bool(
+                (s.dt.hour != 0).any() or
+                (s.dt.minute != 0).any() or
+                (s.dt.second != 0).any()
+            )
+            grans = _detect_granularities(s)
+
+    result["time_charts"] = _build_time_charts(df, date_col, primary_num, grans)
+
+    # ---------- 4. Столбчатый график по категориям ----------
+    if cat_col and primary_num:
+        agg = (
+            df.groupby(cat_col)[primary_num]
+            .sum()
+            .sort_values(ascending=False)
+            .head(15)
+        )
+        if len(agg) >= 2:
+            result["bar_chart"] = {
+                "title": f"Сумма {primary_num} по {cat_col}",
+                "labels": agg.index.astype(str).tolist(),
+                "data_points": [float(round(x, 2)) for x in agg.values],
             }
 
-    # ---------- 4. Срез ----------
+    # ---------- 5. Круговая диаграмма ----------
     if cat_col:
         slices = df[cat_col].value_counts().reset_index()
         slices.columns = ['category', 'count']
@@ -101,7 +239,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
             "data_points": [int(x) for x in slices['count'].tolist()],
         }
 
-    # ---------- 5. Данные и метаданные для клиентских фильтров ----------
+    # ---------- 6. Фильтры ----------
     filter_cols = []
     for col in df.select_dtypes(include=['object', 'category']).columns:
         n = df[col].nunique()
@@ -110,17 +248,36 @@ def analyze_data(df: pd.DataFrame) -> dict:
         if len(filter_cols) >= 3:
             break
 
-    # Колонки, которые реально нужны браузеру
+    # ---------- 7. Таблица: какие колонки показывать ----------
+    # Приоритет: дата, фильтры, категории, числовые метрики, ID и остальные
+    priority = []
+    for c in ([date_col] if date_col else []) + filter_cols + ([cat_col] if cat_col else []) + all_numeric_cols + id_cols:
+        if c and c in df.columns and c not in priority:
+            priority.append(c)
+
+    MAX_TABLE_COLS = 12
+    table_cols = priority[:MAX_TABLE_COLS]
+    # Если остались колонки и есть место — добавим по порядку
+    for c in df.columns:
+        if len(table_cols) >= MAX_TABLE_COLS:
+            break
+        if c not in table_cols:
+            table_cols.append(c)
+
+    # В raw_data должны попасть все нужные колонки
     needed = []
-    for c in filter_cols + ([date_col] if date_col else []) + numeric_cols[:3] + ([cat_col] if cat_col else []):
-        if c and c not in needed:
+    for c in table_cols + filter_cols + ([date_col] if date_col else []) + all_numeric_cols[:3] + ([cat_col] if cat_col else []):
+        if c and c in df.columns and c not in needed:
             needed.append(c)
 
     raw = df[needed].copy()
-    # Даты -> строки YYYY-MM-DD (для сравнения в JS)
+
     for c in raw.select_dtypes(include=['datetime', 'datetimetz']).columns:
-        raw[c] = raw[c].dt.strftime('%Y-%m-%d')
-    # NaN -> None (иначе tojson вставит NaN, который ломает JS)
+        if c == date_col and has_time:
+            raw[c] = raw[c].dt.strftime('%Y-%m-%d %H:%M:%S')
+        else:
+            raw[c] = raw[c].dt.strftime('%Y-%m-%d')
+
     raw = raw.astype(object).where(pd.notna(raw), None)
 
     result["raw_data"] = raw.to_dict(orient='records')
@@ -129,10 +286,16 @@ def analyze_data(df: pd.DataFrame) -> dict:
         for c in filter_cols
     ]
     result["meta"] = {
-        "numeric_col": numeric_cols[0] if numeric_cols else None,
+        "numeric_col": primary_num,
+        "numeric_cols": all_numeric_cols[:3],
+        "all_numeric_cols": all_numeric_cols,
+        "id_cols": id_cols,
         "cat_col": cat_col,
         "date_col": date_col,
+        "granularities": [g[0] for g in grans],
+        "has_time": has_time,
         "filter_cols": filter_cols,
+        "table_cols": table_cols,
     }
 
     return result
