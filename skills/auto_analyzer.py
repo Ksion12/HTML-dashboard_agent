@@ -141,6 +141,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
         "filters": [],
         "meta": {},
         "raw_data": [],
+        "quality_report": None,   # ← добавить
     }
 
     if df.empty:
@@ -181,7 +182,29 @@ def analyze_data(df: pd.DataFrame) -> dict:
                     break
 
     date_col = date_cols[0] if date_cols else None
-    primary_num = all_numeric_cols[0] if all_numeric_cols else None
+    # ---- Умный выбор главной метрики ----
+    METRIC_PRIORITY_KEYWORDS = [
+        'total', 'amount', 'revenue', 'profit', 'sum', 'value', 'price', 'cost',
+        'итог', 'сумм', 'выручк', 'прибыль', 'стоим', 'цен',
+    ]
+
+    def _pick_primary(nums, df):
+        if not nums:
+            return None
+        # 1) Колонки с «метрическим» именем
+        for kw in METRIC_PRIORITY_KEYWORDS:
+            for c in nums:
+                if kw in str(c).lower():
+                    return c
+        # 2) По количеству не-null значений (наиболее заполненная)
+        non_null = {c: int(df[c].notna().sum()) for c in nums}
+        return max(nums, key=lambda c: non_null.get(c, 0))
+
+    primary_num = _pick_primary(all_numeric_cols, df)
+
+    # Переставляем primary в начало — чтобы KPI-цикл гарантированно взял его первым
+    if primary_num:
+        all_numeric_cols = [primary_num] + [c for c in all_numeric_cols if c != primary_num]
 
     # ---------- 2. KPI ----------
     result["kpis"].append({"title": "Всего записей", "val": f"{len(df):,}"})
