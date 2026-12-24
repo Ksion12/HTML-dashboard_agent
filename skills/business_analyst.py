@@ -1,246 +1,210 @@
-"""
-Навык «Бизнес-аналитик» (расширенный).
-
-Читает ТЗ (текст запроса), анализирует полный набор метрик из auto_analyzer
-и формирует план дашборда:
-- какие KPI показать;
-- какие графики построить;
-- какие фильтры применить;
-- какие предварительные фильтры данных (например, исключить аномалии);
-- какие таблицы-списки вывести.
-"""
-
 from __future__ import annotations
 import re
 import os
 
-# ---------- Ключевые слова ----------
 
-KEYWORDS = {
-    'revenue':   ['выручк', 'оборот', 'total', 'revenue', 'amount', 'сумм'],
-    'orders':    ['заказ', 'order', 'транзакц', 'покуп'],
-    'avg_check': ['средн', 'average', 'avg', 'средний чек', 'среднему чеку'],
-    'category':  ['категор', 'category', 'товар', 'product'],
-    'gender':    ['пол', 'gender', 'sex', 'мужчин', 'женщин'],
-    'age':       ['возраст', 'age', 'возрастн'],
-    'age_group': ['возрастн', 'age group', 'групп'],
-    'payment':   ['оплат', 'payment', 'pay', 'способ'],
-    'time':      ['динамик', 'тренд', 'период', 'по месяц', 'месяц', 'time'],
-    'duplicates':['дубликат', 'повтор', 'duplicate'],
-    'negative':  ['отрицательн', 'negative', 'минус'],
-    'invalid':   ['invalid', 'некоррект', 'ошибк', 'баг', 'текст', 'вместо цифр'],
-    'home':      ['home decor', 'furniture', 'мебел', 'дом'],
-    'electronics':['электрон', 'electronics'],
-    'top':       ['лидер', 'топ', 'top', 'наибольш', 'част'],
-    'anomaly':   ['аномал', 'выброс', 'выброс', 'отрицательн', 'текст'],
-    'compact':   ['компакт', 'кратк', 'минимал', 'одноминутн'],
-    'full':      ['полн', 'подробн', 'детальн'],
-    'exclude_age':['исключ', 'аномал', 'отрицательн', 'возраст'],
+# Ключевые слова ТЗ → теги (универсальная привязка, не к конкретному ТЗ)
+KEYWORD_TAGS = {
+    'пол': ['gender'], 'gender': ['gender'], 'sex': ['gender'],
+    'мужчин': ['gender'], 'женщин': ['gender'],
+
+    'возраст': ['age'], 'age': ['age'],
+
+    'оплат': ['payment'], 'payment': ['payment'], 'способ': ['payment'],
+
+    'категор': ['category'], 'category': ['category'], 'товар': ['category'],
+    'департамент': ['category'], 'department': ['category'], 'отдел': ['category'],
+
+    'пропуск': ['missing'], 'missing': ['missing'], 'неполн': ['missing', 'incomplete'],
+    'пустых': ['missing'], 'отсутств': ['missing'],
+
+    'дубликат': ['duplicate'], 'duplicate': ['duplicate'], 'повтор': ['duplicate'],
+
+    'отрицат': ['negative'], 'negative': ['negative'],
+
+    'динамик': ['time'], 'тренд': ['time'], 'по месяцам': ['time'],
+    'по годам': ['time'], 'по дням': ['time'], 'времен': ['time'],
+
+    'корреляц': ['correlation'], 'correlation': ['correlation'],
+    'heatmap': ['correlation'], 'зависимост': ['correlation'],
+
+    'распредел': ['distribution'], 'distribution': ['distribution'],
+    'доля': ['distribution'], 'структур': ['distribution'],
+
+    'топ': ['top'], 'top': ['top'], 'лидер': ['top'],
+
+    'зарплат': ['primary'], 'salary': ['primary'],
+    'выручк': ['primary'], 'revenue': ['primary'], 'сумм': ['primary'],
+}
+
+
+# Приоритет датасетов по тегам — какие показывать первыми, если ТЗ просит тег
+TAG_DATASET_PRIORITY = {
+    'gender':       ['pie_count_by_gender'],
+    'age':          ['bar_count_by_age_group'],
+    'payment':      ['bar_gender_payment'],
+    'category':     ['bar_sum_primary_by_category', 'bar_mean_primary_by_category',
+                     'pie_count_by_category'],
+    'time':         ['time_month', 'time_year', 'time_day', 'time_hour'],
+    'missing':      ['bar_missing_by_column'],
+    'correlation':  ['heatmap_numeric'],
+    'distribution': ['pie_count_by_category', 'pie_count_by_gender', 'hist_primary'],
+    'primary':      ['hist_primary'],
+}
+
+TAG_TABLE_PRIORITY = {
+    'missing':     ['missing_summary', 'incomplete_rows'],
+    'incomplete':  ['incomplete_rows'],
+    'duplicate':   ['duplicate_rows'],
+    'gender':      ['cross_gender_payment'],
 }
 
 
 def _norm(s): return str(s).lower().strip()
-def _has(text, kw_list): return any(k in text for k in kw_list)
+
+
+def _mentioned_tags(brief: str) -> set:
+    b = _norm(brief)
+    tags = set()
+    for kw, tlist in KEYWORD_TAGS.items():
+        if kw in b:
+            tags.update(tlist)
+    return tags
+
+
 def _extract_period(text):
-    """Ищет период в формате 'с июля по август 2023' и возвращает (start_iso, end_iso)."""
-    months = {
-        'янв': 1, 'фев': 2, 'мар': 3, 'апр': 4, 'май': 5, 'июн': 6,
-        'июл': 7, 'авг': 8, 'сен': 9, 'окт': 10, 'ноя': 11, 'дек': 12,
-    }
+    months = {'янв': 1, 'фев': 2, 'мар': 3, 'апр': 4, 'май': 5, 'июн': 6,
+              'июл': 7, 'авг': 8, 'сен': 9, 'окт': 10, 'ноя': 11, 'дек': 12}
     m = re.search(r'с\s+([а-я]+)\s+по\s+([а-я]+)\s+(\d{4})', text)
     if not m:
         return None
     m1, m2, year = m.group(1), m.group(2), int(m.group(3))
-    start_month = next((v for k, v in months.items() if m1.startswith(k)), None)
-    end_month = next((v for k, v in months.items() if m2.startswith(k)), None)
-    if not start_month or not end_month:
+    sm = next((v for k, v in months.items() if m1.startswith(k)), None)
+    em = next((v for k, v in months.items() if m2.startswith(k)), None)
+    if not sm or not em:
         return None
-    start = f'{year}-{start_month:02d}-01'
-    # последний день месяца: берём 1-е число следующего месяца - 1 день
-    if end_month == 12:
-        end = f'{year}-12-31'
-    else:
-        end = f'{year}-{end_month + 1:02d}-01'
+    start = f'{year}-{sm:02d}-01'
+    end = f'{year}-12-31' if em == 12 else f'{year}-{em+1:02d}-01'
     return start, end
 
 
-def _pick_primary_metric(columns, brief, numeric_cols):
-    b = _norm(brief)
-    for col in numeric_cols:
-        if _norm(col) in b:
-            return col
-    for kw in ('total', 'amount', 'revenue', 'profit', 'sum', 'выруч', 'сумм', 'price', 'цен'):
-        for col in numeric_cols:
-            if kw in _norm(col):
-                return col
-    return numeric_cols[0] if numeric_cols else None
-
-
 def analyze_brief(brief_text: str, analysis: dict, df_columns: list[str]) -> dict:
-    """
-    План дашборда по ТЗ.
-    Возвращает dict с секциями:
-    - kpis, charts, show_table, show_filters
-    - pre_filters: [(col, op, value)] — предварительные фильтры к данным
-    - tables: список описаний таблиц-списков (для контролёра)
-    - cross_tables: список cross-таблиц (пол×возраст, пол×оплата и т.п.)
-    - period: (start, end) или None
-    - title, subtitle
-    """
     b = _norm(brief_text or '')
-    compact = _has(b, KEYWORDS['compact'])
-    full = _has(b, KEYWORDS['full'])
-    numeric_cols = analysis.get('meta', {}).get('all_numeric_cols', [])
-    date_col = analysis.get('meta', {}).get('date_col')
-    cat_col = analysis.get('meta', {}).get('cat_col')
-    primary = _pick_primary_metric(df_columns, brief_text or '', numeric_cols)
-
-    plan = {
-        'kpis': [],
-        'charts': [],
-        'show_table': False,
-        'show_filters': False,
-        'pre_filters': [],
-        'tables': [],
-        'cross_tables': [],
-        'period': _extract_period(b),
-        'title': 'Аналитический дашборд',
-        'subtitle': '',
-        'primary_metric': primary,
-    }
-
-    # ---------- Определяем тип запроса ----------
-    is_diagnostic = (
-        _has(b, KEYWORDS['duplicates']) or
-        _has(b, KEYWORDS['negative']) or
-        _has(b, KEYWORDS['invalid'])
-    )
-    is_marketing = (
-        _has(b, KEYWORDS['gender']) and
-        (_has(b, KEYWORDS['age']) or _has(b, KEYWORDS['payment']))
-    )
-    is_commercial = (
-        _has(b, KEYWORDS['category']) and
-        (_has(b, KEYWORDS['revenue']) or _has(b, KEYWORDS['orders']) or _has(b, KEYWORDS['avg_check']))
-    )
+    tags = _mentioned_tags(brief_text or '')
+    meta = analysis.get('meta', {})
+    metrics = analysis.get('metrics', {})
+    datasets = analysis.get('datasets', {})
+    tables = analysis.get('tables', {})
 
     # ---------- Заголовок ----------
-    if is_diagnostic:
-        plan['title'] = 'Диагностика качества данных'
-        plan['subtitle'] = 'Проверка целостности и корректности данных'
-    elif is_marketing:
-        plan['title'] = 'Профиль покупателя'
-        plan['subtitle'] = 'Распределение по полу, возрасту и способам оплаты'
-    elif is_commercial:
-        plan['title'] = 'Продажи по категориям'
-        plan['subtitle'] = 'Лидеры по объёму и среднему чеку'
+    title = 'Аналитический дашборд'
+    subtitle = ''
+    if 'missing' in tags or 'duplicate' in tags or 'negative' in tags:
+        title = 'Data Quality Dashboard'
+        subtitle = 'Мониторинг «здоровья» данных'
+    elif 'gender' in tags and ('age' in tags or 'payment' in tags):
+        title = 'Профиль покупателя'
+        subtitle = 'Распределение по полу, возрасту и оплате'
+    elif 'category' in tags and 'primary' in tags:
+        title = 'Продажи по категориям'
+        subtitle = 'Лидеры по объёму и среднему чеку'
 
-    # ---------- Период ----------
-    if plan['period']:
-        start, end = plan['period']
-        plan['pre_filters'].append((date_col, '>=', start))
-        plan['pre_filters'].append((date_col, '<', end))
+    # ---------- Выбор KPI ----------
+    kpi_ids = []
+    if 'total_rows' in metrics:
+        kpi_ids.append('total_rows')
 
-    # ---------- Диагностический запрос ----------
-    if is_diagnostic:
-        plan['kpis'] = [
-            {'id': 'total_rows', 'title': 'Всего записей', 'val': f'{analysis["meta"].get("row_count", "—")}'},
-        ]
-        plan['kpis'].append({'id': 'duplicates', 'title': 'Полных дубликатов', 'val': '—'})
-        plan['kpis'].append({'id': 'negative_prices', 'title': 'Отрицательных Price', 'val': '—'})
-        plan['kpis'].append({'id': 'negative_total', 'title': 'Отрицательных Total', 'val': '—'})
-        plan['kpis'].append({'id': 'invalid_dates', 'title': 'Невалидных дат', 'val': '—'})
-        plan['kpis'].append({'id': 'text_quantity', 'title': 'Текст в Quantity', 'val': '—'})
+    def _add_if(mid):
+        if mid in metrics and mid not in kpi_ids:
+            kpi_ids.append(mid)
 
-        # Таблицы-списки
-        plan['tables'] = [
-            {'id': 'invalid_dates_table', 'title': 'Заказы с невалидной датой',
-             'cols': ['Order_ID', 'Order_Date', 'Customer_Name', 'Product_Category']},
-            {'id': 'text_quantity_table', 'title': 'Заказы с текстом в Quantity',
-             'cols': ['Order_ID', 'Quantity', 'Customer_Name', 'Product_Category']},
-        ]
-        plan['show_table'] = True
-        plan['show_filters'] = True
+    # Если тег «primary» или ничего не указано — базовая статистика по метрике
+    if 'primary' in tags or not tags:
+        for mid in ('sum_primary', 'mean_primary', 'min_primary', 'max_primary'):
+            _add_if(mid)
+        if 'distribution' in tags or 'correlation' in tags or 'top' in tags:
+            for mid in ('median_primary', 'std_primary'):
+                _add_if(mid)
 
-    # ---------- Маркетинговый запрос ----------
-    elif is_marketing:
-        plan['kpis'] = [
-            {'id': 'total_rows', 'title': 'Всего покупателей', 'val': '—'},
-        ]
-        # Возрастные группы — преф-фильтр аномалий
-        plan['pre_filters'].append(('Age', '>=', 0))
-        plan['pre_filters'].append(('Age', '<=', 120))
+    if 'missing' in tags:
+        _add_if('missing_total')
+        _add_if('incomplete_count')
+    if 'duplicate' in tags:
+        _add_if('duplicates_count')
+    if 'negative' in tags:
+        _add_if('negative_count')
+    if 'top' in tags or 'category' in tags:
+        _add_if('top_category')
+        _add_if('top_share')
+        _add_if('unique_categories')
 
-        # Графики: пол (pie), возрастные группы (bar), пол×оплата (cross-table)
-        if analysis.get('pie_chart'):
-            plan['charts'].append({
-                'id': 'pie_gender', 'type': 'doughnut',
-                'title': 'Распределение по полу',
-                'labels': [], 'data_points': [],
-                'group_by': 'Gender', 'metric': 'count',
-            })
-        plan['charts'].append({
-            'id': 'bar_age_group', 'type': 'bar',
-            'title': 'Возрастные группы',
-            'labels': [], 'data_points': [],
-            'group_by': 'age_group', 'metric': 'count',
-        })
-        plan['charts'].append({
-            'id': 'bar_gender_payment', 'type': 'bar',
-            'title': 'Способы оплаты по полу',
-            'labels': [], 'data_points': [],
-            'group_by': 'Payment_Mode', 'metric': 'count',
-            'series': 'Gender',
-        })
-        plan['tables'] = []
-        plan['show_table'] = False
-        plan['show_filters'] = True
+    # ---------- Выбор датасетов (графиков) ----------
+    chart_specs = []
+    added_ds = set()
 
-    # ---------- Коммерческий запрос ----------
-    elif is_commercial:
-        plan['kpis'] = [
-            {'id': 'sum_total', 'title': 'Общая выручка', 'val': '—'},
-            {'id': 'total_rows', 'title': 'Количество заказов', 'val': '—'},
-        ]
-        # Bar по категориям — сумма
-        plan['charts'].append({
-            'id': 'bar_category_revenue', 'type': 'bar',
-            'title': 'Выручка по категориям',
-            'labels': [], 'data_points': [],
-            'group_by': 'Product_Category', 'metric': 'sum', 'field': 'Total',
-        })
-        # Bar по категориям — средний чек
-        plan['charts'].append({
-            'id': 'bar_category_avg', 'type': 'bar',
-            'title': 'Средний чек по категориям',
-            'labels': [], 'data_points': [],
-            'group_by': 'Product_Category', 'metric': 'mean', 'field': 'Total',
-        })
-        plan['show_table'] = False
-        plan['show_filters'] = True
+    for tag in tags:
+        for did in TAG_DATASET_PRIORITY.get(tag, []):
+            if did in datasets and did not in added_ds:
+                chart_specs.append({'dataset_id': did,
+                                    'col_span': 6 if 'heatmap' not in did else 12})
+                added_ds.add(did)
+                # Для одного тега берём только первый подходящий (если не distribution)
+                if tag not in ('distribution', 'category'):
+                    break
 
-    # ---------- Общий / компактный запрос ----------
-    else:
-        if compact:
-            plan['kpis'] = [k for k in analysis.get('kpis', [])
-                            if k['id'] in ('sum_primary', 'total_rows')]
-            if analysis.get('time_charts'):
-                plan['charts'].extend(analysis['time_charts'][:1])
-            plan['show_table'] = False
-            plan['show_filters'] = False
-        else:
-            plan['kpis'] = analysis.get('kpis', [])
-            if analysis.get('time_charts'):
-                plan['charts'].extend(analysis['time_charts'])
-            if analysis.get('bar_chart'):
-                plan['charts'].append(analysis['bar_chart'])
-            if analysis.get('pie_chart'):
-                plan['charts'].append(analysis['pie_chart'])
-            plan['show_table'] = True
-            plan['show_filters'] = True
+    # ---------- Выбор таблиц ----------
+    table_specs = []
+    added_tb = set()
+    for tag in tags:
+        for tid in TAG_TABLE_PRIORITY.get(tag, []):
+            if tid in tables and tid not in added_tb:
+                span = 12 if tid in ('missing_summary', 'incomplete_rows') else 6
+                table_specs.append({'dataset_id': tid, 'col_span': span})
+                added_tb.add(tid)
 
-    # ---------- Итог ----------
-    return plan
+    # ---------- Full table / фильтры ----------
+    show_full_table = ('таблиц' in b or 'детальн' in b or 'список' in b
+                       or 'мониторинг' in b) and 'без таблиц' not in b
+    if 'без детализ' in b or 'без таблиц' in b:
+        show_full_table = False
+
+    show_filters = 'фильтр' in b or 'отфильтр' in b or 'с фильтр' in b
+    if 'без фильтр' in b or 'мониторинг' in b:
+        show_filters = False
+
+    # ---------- Fallback ----------
+    # Если по тегам ничего не нашли — «полный» режим (все доступные датасеты/метрики/таблицы)
+    if not chart_specs and not table_specs and len(kpi_ids) <= 1:
+        chart_specs = [{'dataset_id': did, 'col_span': 12 if 'heatmap' in did else 6}
+                       for did in datasets]
+        for mid in metrics:
+            _add_if(mid)
+        table_specs = [{'dataset_id': tid, 'col_span': 12 if tid in ('missing_summary', 'incomplete_rows') else 6}
+                       for tid in tables]
+        show_full_table = True
+
+    # Ограничение по количеству (чтобы не перегружать дашборд)
+    chart_specs = chart_specs[:6]
+    table_specs = table_specs[:4]
+    kpi_ids = kpi_ids[:10]
+
+    # ---------- Pre-filters (период) ----------
+    pre_filters = []
+    period = _extract_period(b)
+    if period and meta.get('date_col'):
+        pre_filters.append((meta['date_col'], '>=', period[0]))
+        pre_filters.append((meta['date_col'], '<', period[1]))
+
+    return {
+        'title': title,
+        'subtitle': subtitle,
+        'kpi_ids': kpi_ids,
+        'chart_specs': chart_specs,
+        'table_specs': table_specs,
+        'show_full_table': show_full_table,
+        'show_filters': show_filters,
+        'pre_filters': pre_filters,
+    }
 
 
 def load_brief(path: str = 'instructions/brief.md') -> str:
