@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import re
 
 
 DATE_NAME_HINTS = [
@@ -12,6 +13,41 @@ _NON_ID_WORDS = {
     'solid', 'rapid', 'hybrid', 'timid', 'stupid', 'splendid',
 }
 
+COLUMN_ROLE_HINTS = {
+    'gender':   ['gender', 'sex', 'пол'],
+    'payment':  ['payment', 'pay', 'оплат', 'способ'],
+    'age':      ['age', 'возраст'],
+    'quantity': ['quantity', 'qty', 'кол'],
+    'price':    ['price', 'цен'],
+    'total':    ['total', 'сумм', 'итог'],
+    'category': ['category', 'катег', 'product', 'товар', 'тип', 'type'],
+    'order_id': ['order', 'заказ'],
+}
+
+
+# ============================================================
+# Утилиты
+# ============================================================
+
+def _tokens(name):
+    s = re.sub(r'([a-zа-я])([A-ZА-Я])', r'\1_\2', str(name))
+    return re.findall(r'[a-zа-я0-9]+', s.lower())
+
+
+def _find_col(df, role):
+    """Ищет колонку по роли через токены/подстроки."""
+    hints = COLUMN_ROLE_HINTS.get(role, [])
+    for h in hints:
+        for c in df.columns:
+            cn = str(c).lower()
+            if h == 'пол':
+                if any(t == 'пол' for t in _tokens(c)):
+                    return c
+            else:
+                if h in cn:
+                    return c
+    return None
+
 
 def _is_id_col(col) -> bool:
     c = str(col).lower().strip()
@@ -23,7 +59,7 @@ def _is_id_col(col) -> bool:
         return True
     if c.endswith('id') and c not in _NON_ID_WORDS:
         return True
-    if any(x in c for x in ('код', 'номер')):
+    if re.search(r'(^|[_\- ])(код|номер)($|[_\- ])', c):
         return True
     return False
 
@@ -103,25 +139,18 @@ def _build_time_charts(df, date_col, num_col, grans):
 
 
 def _make_age_groups(df: pd.DataFrame, age_col: str) -> pd.Series:
-    """Категоризация возраста в группы."""
     bins = [0, 18, 25, 35, 45, 55, 65, 120]
     labels = ['<18', '18–24', '25–34', '35–44', '45–54', '55–64', '65+']
     return pd.cut(df[age_col], bins=bins, labels=labels, right=False).astype(str)
 
 
+# ============================================================
+# Главная функция
+# ============================================================
+
 def analyze_data(df: pd.DataFrame) -> dict:
     """
-    Считает ВСЕ метрики, которые могут быть запрошены бизнес-аналитиком:
-    - KPI (сумма, среднее, мин, макс, медиана, ст. откл., топ категория, доля)
-    - time_charts (по годам/месяцам/дням/часам/минутам)
-    - bar_chart (по категориям)
-    - pie_chart (распределение по категориям)
-    - hist_chart (распределение главной числовой метрики)
-    - heatmap (корреляции)
-    - diagnostic (счётчики аномалий: дубликаты, отрицательные, invalid, текст в числах)
-    - cross_tables (пол×оплата, пол×возрастная группа, возраст×категория)
-    - age_groups (распределение по возрастным группам)
-    - raw_data (для клиентских фильтров и таблиц-списков)
+    Считает ВСЕ возможные метрики и графики.
     """
     df = df.copy()
     result = {
@@ -151,12 +180,14 @@ def analyze_data(df: pd.DataFrame) -> dict:
     ]
     id_cols = [c for c in df.columns.tolist() if _is_id_col(c)]
 
+    # Категориальная — первая с 2..10 уникальными
     cat_col = None
     for col in df.select_dtypes(include=['object', 'category']).columns:
         if 1 < df[col].nunique() <= 10:
             cat_col = col
             break
 
+    # Дата
     date_cols = df.select_dtypes(include=['datetime', 'datetimetz']).columns.tolist()
     if not date_cols:
         for col in df.select_dtypes(include=['object']).columns:
@@ -173,6 +204,15 @@ def analyze_data(df: pd.DataFrame) -> dict:
                     date_cols.append(col)
                     break
     date_col = date_cols[0] if date_cols else None
+
+    # Роли
+    gender_col  = _find_col(df, 'gender')
+    payment_col = _find_col(df, 'payment')
+    age_col     = _find_col(df, 'age')
+    qty_col     = _find_col(df, 'quantity')
+    price_col   = _find_col(df, 'price')
+    total_col   = _find_col(df, 'total')
+    order_id_col = _find_col(df, 'order_id')
 
     # ============================================================
     # 2. Главная метрика
@@ -219,7 +259,6 @@ def analyze_data(df: pd.DataFrame) -> dict:
                             'title': 'Всего записей',
                             'val': f'{len(df):,}'})
 
-    # Для остальных числовых — сумма и среднее
     for col in numeric_cols[:5]:
         if col == primary_num:
             continue
@@ -233,7 +272,6 @@ def analyze_data(df: pd.DataFrame) -> dict:
                                 'title': f'Среднее: {col}',
                                 'val': _fmt(s.mean())})
 
-    # Топ категория по метрике
     if cat_col and primary_num:
         agg = df.groupby(cat_col)[primary_num].sum().sort_values(ascending=False)
         if not agg.empty:
@@ -301,7 +339,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
         }
 
     # ============================================================
-    # 7. Гистограмма главной числовой метрики
+    # 7. Гистограмма главной метрики
     # ============================================================
     if primary_num:
         s = df[primary_num].dropna()
@@ -330,15 +368,10 @@ def analyze_data(df: pd.DataFrame) -> dict:
         }
 
     # ============================================================
-    # 9. Диагностика аномалий (для контролёра)
+    # 9. Диагностика аномалий
     # ============================================================
     diagnostic = {}
 
-    # Дубликаты по Order_ID
-    order_id_col = next(
-        (c for c in df.columns if 'order' in str(c).lower() and 'id' in str(c).lower()),
-        None
-    )
     if order_id_col:
         diagnostic['duplicates'] = {
             'count': int(df[order_id_col].duplicated(keep=False).sum()),
@@ -350,33 +383,21 @@ def analyze_data(df: pd.DataFrame) -> dict:
             'unique_duplicated_ids': int(df.duplicated().sum()),
         }
 
-    # Отрицательные в price/total
-    price_col = next((c for c in df.columns if 'price' in str(c).lower()), None)
-    total_col = next((c for c in df.columns
-                      if 'total' in str(c).lower() or 'сумм' in str(c).lower()), None)
-
     diagnostic['negative_price'] = (
-        int((df[price_col] < 0).sum()) if price_col and pd.api.types.is_numeric_dtype(df[price_col]) else 0
+        int((df[price_col] < 0).sum())
+        if price_col and pd.api.types.is_numeric_dtype(df[price_col]) else 0
     )
     diagnostic['negative_total'] = (
-        int((df[total_col] < 0).sum()) if total_col and pd.api.types.is_numeric_dtype(df[total_col]) else 0
+        int((df[total_col] < 0).sum())
+        if total_col and pd.api.types.is_numeric_dtype(df[total_col]) else 0
     )
 
-    # Невалидные даты (текстовые, которые не распарсились)
-    # Внимание: после data_preprocessor они уже NaT. Но диагностика хочет
-    # показать строки, где дата была некорректной. Мы сохраняем это в raw_data
-    # через спец-поле '_raw_date_valid' в data_preprocessor, если оно есть.
     if date_col:
         diagnostic['invalid_dates'] = int(df[date_col].isna().sum())
     else:
         diagnostic['invalid_dates'] = 0
 
-    # Текст в Quantity (или другой числовой колонке)
-    qty_col = next((c for c in df.columns
-                    if 'quantity' in str(c).lower() or 'qty' in str(c).lower()), None)
     if qty_col:
-        # После data_preprocessor текст уже стал NaN, поэтому мы используем
-        # спец-колонку _raw_qty_text, которую создаём в data_preprocessor.
         if '_raw_qty_text' in df.columns:
             diagnostic['text_quantity'] = int(df['_raw_qty_text'].notna().sum())
         else:
@@ -389,26 +410,24 @@ def analyze_data(df: pd.DataFrame) -> dict:
     # ============================================================
     # 10. Возрастные группы
     # ============================================================
-    age_col = next((c for c in df.columns
-                    if 'age' in str(c).lower() or 'возраст' in str(c).lower()), None)
     if age_col and pd.api.types.is_numeric_dtype(df[age_col]):
-        df['age_group'] = _make_age_groups(df, age_col)
-        groups = df['age_group'].value_counts().sort_index()
-        result['age_groups'] = {
-            'id': 'bar_age_group',
-            'type': 'bar',
-            'title': 'Возрастные группы',
-            'labels': groups.index.tolist(),
-            'data_points': [int(x) for x in groups.values],
-        }
+        try:
+            df['age_group'] = _make_age_groups(df, age_col)
+            groups = df['age_group'].value_counts().sort_index()
+            result['age_groups'] = {
+                'id': 'bar_age_group',
+                'type': 'bar',
+                'title': 'Возрастные группы',
+                'labels': groups.index.tolist(),
+                'data_points': [int(x) for x in groups.values],
+            }
+        except Exception:
+            pass
 
     # ============================================================
     # 11. Cross-таблицы
     # ============================================================
     cross = []
-    gender_col = next((c for c in df.columns if 'gender' in str(c).lower()), None)
-    payment_col = next((c for c in df.columns if 'payment' in str(c).lower()), None)
-
     if gender_col and payment_col:
         ct = pd.crosstab(df[gender_col], df[payment_col])
         cross.append({
@@ -418,7 +437,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
             'columns': ct.columns.astype(str).tolist(),
             'matrix': ct.values.tolist(),
         })
-    if gender_col and age_col and 'age_group' in df.columns:
+    if gender_col and 'age_group' in df.columns:
         ct = pd.crosstab(df[gender_col], df['age_group'])
         cross.append({
             'id': 'cross_gender_age',
@@ -453,11 +472,16 @@ def analyze_data(df: pd.DataFrame) -> dict:
     # 13. Таблица данных
     # ============================================================
     priority = []
-    for c in ([date_col] if date_col else []) + \
-             filter_cols + \
-             ([cat_col] if cat_col else []) + \
-             numeric_cols + id_cols + \
-             (['age_group'] if 'age_group' in df.columns else []):
+    base_priority = (
+        ([date_col] if date_col else []) +
+        filter_cols +
+        ([cat_col] if cat_col else []) +
+        numeric_cols +
+        id_cols +
+        ([age_col, gender_col, payment_col] if any([age_col, gender_col, payment_col]) else []) +
+        (['age_group'] if 'age_group' in df.columns else [])
+    )
+    for c in base_priority:
         if c and c in df.columns and c not in priority:
             priority.append(c)
     MAX_COLS = 12
@@ -468,13 +492,20 @@ def analyze_data(df: pd.DataFrame) -> dict:
         if c not in table_cols:
             table_cols.append(c)
 
+    # ============================================================
+    # 14. raw_data (всё нужное для клиентских фильтров и графиков)
+    # ============================================================
     needed = []
-    for c in (table_cols + filter_cols +
-              ([date_col] if date_col else []) +
-              numeric_cols[:3] +
-              ([cat_col] if cat_col else []) +
-              (['age_group'] if 'age_group' in df.columns else []) +
-              [x for x in df.columns if x.startswith('_raw_')]):
+    extra = (
+        table_cols + filter_cols +
+        ([date_col] if date_col else []) +
+        numeric_cols[:3] +
+        ([cat_col] if cat_col else []) +
+        ([age_col, gender_col, payment_col, qty_col, price_col, total_col, order_id_col]) +
+        (['age_group'] if 'age_group' in df.columns else []) +
+        [x for x in df.columns if str(x).startswith('_raw_')]
+    )
+    for c in extra:
         if c and c in df.columns and c not in needed:
             needed.append(c)
 
@@ -491,8 +522,13 @@ def analyze_data(df: pd.DataFrame) -> dict:
         {'col': c, 'options': sorted(map(str, df[c].dropna().unique().tolist()))}
         for c in filter_cols
     ]
+
+    # ============================================================
+    # 15. meta — все роли и списки
+    # ============================================================
     result['meta'] = {
         'row_count': len(df),
+        'columns': df.columns.tolist(),
         'numeric_col': primary_num,
         'numeric_cols': numeric_cols[:3],
         'all_numeric_cols': numeric_cols,
@@ -500,8 +536,8 @@ def analyze_data(df: pd.DataFrame) -> dict:
         'cat_col': cat_col,
         'date_col': date_col,
         'gender_col': gender_col,
-        'age_col': age_col,
         'payment_col': payment_col,
+        'age_col': age_col,
         'qty_col': qty_col,
         'price_col': price_col,
         'total_col': total_col,
@@ -510,6 +546,7 @@ def analyze_data(df: pd.DataFrame) -> dict:
         'has_time': has_time,
         'filter_cols': filter_cols,
         'table_cols': table_cols,
+        'has_age_group': 'age_group' in df.columns,
     }
 
     return result
