@@ -222,8 +222,7 @@
         charts: {{ plan.charts | tojson }},
         tables: {{ plan.tables | tojson }},
         show_table: {{ plan.show_table | tojson }},
-        show_filters: {{ plan.show_filters | tojson }},
-        pre_filters: {{ plan.pre_filters | tojson }}
+        show_filters: {{ plan.show_filters | tojson }}
     };
 
     const chartObjs = {};
@@ -627,21 +626,36 @@
             return isNull ? `<td><span class="null-val">—</span></td>` : `<td>${escapeHtml(val)}</td>`;
         }).join('') + '</tr>').join('');
 
-        info.textContent = totalFiltered > TABLE_LIMIT
-            ? `Показано ${TABLE_LIMIT} из ${totalFiltered.toLocaleString('ru-RU')} строк`
-            : `Показано ${totalFiltered.toLocaleString('ru-RU')} строк`;
-    }
+    info.textContent = totalFiltered > TABLE_LIMIT
+        ? `Показано ${TABLE_LIMIT} из ${totalFiltered.toLocaleString('ru-RU')} строк`
+        : `Показано ${totalFiltered.toLocaleString('ru-RU')} строк`;
+}
 
-    function applyFilters() {
-        const rows = getFilteredRows();
-        renderKPIs(rows);
-        renderCharts(rows);
-        renderListTables(rows);
-        renderTable(rows);
-    }
+function applyFilters() {
+    const rows = getFilteredRows();
+    renderKPIs(rows);
+    renderCharts(rows);
+    renderListTables(rows);
+    renderTable(rows);
+}
 
-    document.querySelectorAll('.cat-filter, #dateFrom, #dateTo').forEach(el => {
-        el.addEventListener('change', applyFilters);
+document.querySelectorAll('.cat-filter, #dateFrom, #dateTo').forEach(el => {
+    el.addEventListener('change', applyFilters);
+});
+
+const resetBtn = document.getElementById('resetFilters');
+if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+        document.querySelectorAll('.cat-filter').forEach(s => s.value = '__ALL__');
+        const f = document.getElementById('dateFrom');
+        const t = document.getElementById('dateTo');
+        if (f) f.value = '';
+        if (t) t.value = '';
+        applyFilters();
     });
+}
 
-    const resetBtn = document.getElementById
+applyFilters();
+</script>
+</body>
+</html>
